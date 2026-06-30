@@ -1,0 +1,1197 @@
+ПРИЛОЖЕНИЕ А
+
+Полный листинг кода форм пользовательского приложения
+
+# --- main.py — точка входа ---
+
+"""Fitness Center application entry point."""
+
+from __future__ import annotations
+
+from src.presentation.app import FitnessCenterApp
+
+
+def main() -> None:
+    FitnessCenterApp().run()
+
+
+if __name__ == "__main__":
+    main()
+
+# --- app.py — главное окно приложения ---
+
+"""Main application window with sidebar navigation."""
+
+from __future__ import annotations
+
+from functools import partial
+from typing import Any
+
+import customtkinter as ctk
+
+from src.bootstrap import ApplicationContainer
+from src.presentation import theme as t
+from src.presentation.clients_view import ClientsView
+from src.presentation.dashboard_view import DashboardView
+from src.presentation.login_view import LoginView
+from src.presentation.reports_view import ReportsView
+from src.presentation.subscriptions_view import SubscriptionsView
+from src.presentation.widgets import SidebarButton, show_error
+from src.presentation.workouts_view import WorkoutsView
+
+WINDOW_TITLE = "Фитнес-центр — ИС"
+MIN_WIDTH = 1200
+MIN_HEIGHT = 700
+
+NAV_ITEMS = [
+    ("dashboard", "Панель"),
+    ("clients", "Клиенты"),
+    ("subscriptions", "Абонементы"),
+    ("workouts", "Тренировки"),
+    ("reports", "Отчёты"),
+]
+
+
+class FitnessCenterApp:
+    """Top-level desktop application shell."""
+
+    def __init__(self) -> None:
+        t.apply_global_theme()
+        self._container = ApplicationContainer()
+        self._root = ctk.CTk()
+        self._root.title(WINDOW_TITLE)
+        self._root.minsize(MIN_WIDTH, MIN_HEIGHT)
+        self._root.geometry(f"{MIN_WIDTH}x{MIN_HEIGHT}")
+        self._root.configure(fg_color=t.BG_MAIN)
+
+        self._content_holder = ctk.CTkFrame(self._root, fg_color=t.BG_MAIN)
+        self._content_holder.pack(fill="both", expand=True)
+
+        self._sidebar_buttons: dict[str, SidebarButton] = {}
+        self._views: dict[str, ctk.CTkFrame] = {}
+        self._current_view_key: str | None = None
+        self._main_shell: ctk.CTkFrame | None = None
+        self._view_area: ctk.CTkFrame | None = None
+
+        self._show_login()
+
+    def run(self) -> None:
+        self._root.mainloop()
+
+    def _clear_holder(self) -> None:
+        for child in self._content_holder.winfo_children():
+            child.destroy()
+        self._sidebar_buttons.clear()
+        self._views.clear()
+        self._main_shell = None
+        self._view_area = None
+        self._current_view_key = None
+
+    def _show_login(self) -> None:
+        self._clear_holder()
+        login = LoginView(self._content_holder, self._container, on_success=self._show_main)
+        login.pack(fill="both", expand=True)
+
+    def _show_main(self) -> None:
+        self._clear_holder()
+        self._build_main_shell()
+        self._navigate("dashboard")
+
+    def _build_main_shell(self) -> None:
+        self._main_shell = ctk.CTkFrame(self._content_holder, fg_color=t.BG_MAIN)
+        self._main_shell.pack(fill="both", expand=True)
+        self._main_shell.grid_columnconfigure(1, weight=1)
+        self._main_shell.grid_rowconfigure(0, weight=1)
+
+        sidebar = ctk.CTkFrame(
+            self._main_shell,
+            fg_color=t.SIDEBAR_BG,
+            width=t.SIDEBAR_WIDTH,
+            corner_radius=0,
+            border_color=t.BORDER,
+            border_width=0,
+        )
+        sidebar.grid(row=0, column=0, sticky="ns")
+        sidebar.grid_propagate(False)
+
+        ctk.CTkLabel(
+            sidebar,
+            text="Фитнес-центр",
+            font=t.FONT_H3,
+            text_color=t.TEXT_PRIMARY,
+            anchor="w",
+        ).pack(fill="x", padx=t.PADDING, pady=(t.PADDING, 4))
+
+        user = self._container.auth_service.current_user
+        role_text = user.role if user else ""
+        username_text = user.username if user else ""
+        ctk.CTkLabel(
+            sidebar,
+            text=f"{username_text}\n{role_text}",
+            font=t.FONT_CAPTION,
+            text_color=t.TEXT_SECONDARY,
+            anchor="w",
+            justify="left",
+        ).pack(fill="x", padx=t.PADDING, pady=(0, t.PADDING))
+
+        nav_frame = ctk.CTkFrame(sidebar, fg_color="transparent")
+        nav_frame.pack(fill="both", expand=True, padx=t.PADDING_SM, pady=t.PADDING_SM)
+
+        for key, label in NAV_ITEMS:
+            btn = SidebarButton(
+                nav_frame,
+                text=label,
+                command=partial(self._navigate, key),
+                is_active=(key == "dashboard"),
+            )
+            btn.pack(fill="x", pady=3)
+            self._sidebar_buttons[key] = btn
+
+        ctk.CTkButton(
+            sidebar,
+            text="Выйти",
+            command=self._logout,
+            font=t.FONT_BODY,
+            height=40,
+            corner_radius=t.CORNER_RADIUS,
+            fg_color=t.SURFACE,
+            hover_color=t.HOVER,
+            text_color=t.TEXT_SECONDARY,
+            border_color=t.BORDER,
+            border_width=1,
+        ).pack(fill="x", padx=t.PADDING, pady=t.PADDING)
+
+        self._view_area = ctk.CTkFrame(self._main_shell, fg_color=t.BG_MAIN)
+        self._view_area.grid(row=0, column=1, sticky="nsew")
+        self._view_area.grid_columnconfigure(0, weight=1)
+        self._view_area.grid_rowconfigure(0, weight=1)
+
+        self._views = {
+            "dashboard": DashboardView(self._view_area, self._container),
+            "clients": ClientsView(self._view_area, self._container),
+            "subscriptions": SubscriptionsView(self._view_area, self._container),
+            "workouts": WorkoutsView(self._view_area, self._container),
+            "reports": ReportsView(self._view_area, self._container),
+        }
+
+    def _navigate(self, key: str) -> None:
+        if self._view_area is None:
+            return
+
+        for view in self._views.values():
+            view.grid_forget()
+
+        for nav_key, btn in self._sidebar_buttons.items():
+            btn.set_active(nav_key == key)
+
+        view = self._views[key]
+        view.grid(row=0, column=0, sticky="nsew")
+        view.tkraise()
+        self._current_view_key = key
+
+        if hasattr(view, "refresh"):
+            try:
+                view.refresh()
+            except Exception as exc:
+                show_error("Ошибка", f"Не удалось обновить раздел.\n\n{exc}")
+
+    def _logout(self) -> None:
+        self._container.auth_service.logout()
+        self._show_login()
+
+# --- login_view.py — форма авторизации ---
+
+"""Login screen for the fitness center application."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+import customtkinter as ctk
+
+from src.bootstrap import ApplicationContainer
+from src.presentation import theme as t
+from src.presentation.widgets import FormField, show_error
+
+LOGIN_CARD_WIDTH = 520
+LOGIN_INNER_PADX = 48
+LOGIN_INNER_PADY = 48
+FIELD_HEIGHT = 44
+
+
+class LoginView(ctk.CTkFrame):
+    """Username/password authentication screen."""
+
+    def __init__(
+        self,
+        master: Any,
+        container: ApplicationContainer,
+        on_success: Callable[[], None],
+    ) -> None:
+        super().__init__(master, fg_color=t.BG_MAIN)
+        self._container = container
+        self._on_success = on_success
+
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(0, weight=1)
+
+        card = ctk.CTkFrame(
+            self,
+            fg_color=t.SURFACE,
+            corner_radius=12,
+            border_color=t.BORDER,
+            border_width=1,
+            width=LOGIN_CARD_WIDTH,
+        )
+        card.place(relx=0.5, rely=0.5, anchor="center")
+        card.pack_propagate(False)
+
+        inner = ctk.CTkFrame(card, fg_color="transparent", width=LOGIN_CARD_WIDTH)
+        inner.pack(fill="both", expand=True, padx=LOGIN_INNER_PADX, pady=LOGIN_INNER_PADY)
+        inner.grid_columnconfigure(0, weight=1)
+
+        ctk.CTkLabel(
+            inner,
+            text="Фитнес-центр",
+            font=t.FONT_H1,
+            text_color=t.TEXT_PRIMARY,
+            anchor="center",
+        ).grid(row=0, column=0, sticky="ew", pady=(0, 8))
+
+        ctk.CTkLabel(
+            inner,
+            text="Информационная система",
+            font=t.FONT_BODY,
+            text_color=t.TEXT_SECONDARY,
+            anchor="center",
+        ).grid(row=1, column=0, sticky="ew", pady=(0, 32))
+
+        form = ctk.CTkFrame(inner, fg_color="transparent")
+        form.grid(row=2, column=0, sticky="ew", pady=(0, 8))
+        form.grid_columnconfigure(0, weight=1)
+
+        self._username = FormField(
+            form,
+            "Имя пользователя",
+            placeholder="Введите логин",
+            height=FIELD_HEIGHT,
+        )
+        self._username.grid(row=0, column=0, sticky="ew", pady=(0, 20))
+
+        self._password = FormField(
+            form,
+            "Пароль",
+            placeholder="Введите пароль",
+            height=FIELD_HEIGHT,
+        )
+        self._password.grid(row=1, column=0, sticky="ew", pady=(0, 28))
+
+        if isinstance(self._password.widget, ctk.CTkEntry):
+            self._password.widget.configure(show="•")
+            self._password.widget.bind("<Return>", lambda _e: self._login())
+
+        ctk.CTkButton(
+            inner,
+            text="Войти",
+            command=self._login,
+            font=t.FONT_BODY_BOLD,
+            height=48,
+            corner_radius=t.CORNER_RADIUS,
+            **t.button_colors(primary=True),
+        ).grid(row=3, column=0, sticky="ew", pady=(0, 24))
+
+        ctk.CTkLabel(
+            inner,
+            text="Демо: admin / admin123",
+            font=t.FONT_CAPTION,
+            text_color=t.TEXT_SECONDARY,
+            anchor="center",
+        ).grid(row=4, column=0, sticky="ew")
+
+        card.update_idletasks()
+        card.configure(height=max(card.winfo_reqheight(), 460))
+
+        self.after(100, lambda: self._username.widget.focus())
+
+    def _login(self) -> None:
+        username = self._username.get()
+        password = self._password.get()
+
+        if not username or not password:
+            show_error("Ошибка входа", "Введите имя пользователя и пароль.")
+            return
+
+        try:
+            self._container.auth_service.login(username, password)
+        except ValueError as exc:
+            show_error("Ошибка входа", str(exc))
+            return
+        except Exception as exc:
+            show_error(
+                "Ошибка подключения",
+                f"Не удалось выполнить вход.\n\n{exc}",
+            )
+            return
+
+        try:
+            self._on_success()
+        except Exception as exc:
+            show_error(
+                "Ошибка запуска",
+                f"Вход выполнен, но не удалось открыть приложение.\n\n{exc}",
+            )
+
+# --- clients_view.py — форма работы с клиентами ---
+
+"""Client management screen with CRUD operations."""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import Any
+
+import customtkinter as ctk
+
+from src.bootstrap import ApplicationContainer
+from src.domain.entities.client import Client
+from src.presentation import theme as t
+from src.presentation.widgets import (
+    FormField,
+    PageHeader,
+    TableFrame,
+    ask_confirm,
+    show_error,
+    show_info,
+)
+
+
+class ClientsView(ctk.CTkFrame):
+    """List, add, edit, and delete clients."""
+
+    def __init__(self, master: Any, container: ApplicationContainer) -> None:
+        super().__init__(master, fg_color=t.BG_MAIN)
+        self._container = container
+        self._clients: list[Client] = []
+        self._editing_id: int | None = None
+
+        self.grid_columnconfigure(0, weight=3)
+        self.grid_columnconfigure(1, weight=2)
+        self.grid_rowconfigure(1, weight=1)
+
+        PageHeader(
+            self,
+            title="Клиенты",
+            subtitle="Управление базой клиентов фитнес-центра",
+            action_text="Обновить",
+            on_action=self.refresh,
+        ).grid(row=0, column=0, columnspan=2, sticky="ew", padx=t.PADDING, pady=(t.PADDING, t.PADDING_SM))
+
+        self._table = TableFrame(
+            self,
+            columns=["ID", "Фамилия", "Имя", "Email", "Телефон", "Статус"],
+            column_weights=[1, 2, 2, 3, 2, 1],
+            on_select=self._on_row_select,
+        )
+        self._table.grid(row=1, column=0, sticky="nsew", padx=(t.PADDING, t.PADDING_SM), pady=t.PADDING)
+
+        form_panel = ctk.CTkFrame(
+            self,
+            fg_color=t.SURFACE,
+            corner_radius=t.CORNER_RADIUS,
+            border_color=t.BORDER,
+            border_width=1,
+        )
+        form_panel.grid(row=1, column=1, sticky="nsew", padx=(t.PADDING_SM, t.PADDING), pady=t.PADDING)
+        form_panel.grid_columnconfigure(0, weight=1)
+
+        ctk.CTkLabel(
+            form_panel,
+            text="Данные клиента",
+            font=t.FONT_H3,
+            text_color=t.TEXT_PRIMARY,
+            anchor="w",
+        ).grid(row=0, column=0, sticky="ew", padx=t.PADDING, pady=(t.PADDING, t.PADDING_SM))
+
+        fields = ctk.CTkFrame(form_panel, fg_color="transparent")
+        fields.grid(row=1, column=0, sticky="ew", padx=t.PADDING)
+        fields.grid_columnconfigure(0, weight=1)
+
+        self._first_name = FormField(fields, "Имя")
+        self._first_name.grid(row=0, column=0, sticky="ew", pady=(0, t.PADDING_SM))
+
+        self._last_name = FormField(fields, "Фамилия")
+        self._last_name.grid(row=1, column=0, sticky="ew", pady=(0, t.PADDING_SM))
+
+        self._email = FormField(fields, "Email")
+        self._email.grid(row=2, column=0, sticky="ew", pady=(0, t.PADDING_SM))
+
+        self._phone = FormField(fields, "Телефон", placeholder="+7-XXX-XXX-XXXX")
+        self._phone.grid(row=3, column=0, sticky="ew", pady=(0, t.PADDING_SM))
+
+        self._dob = FormField(fields, "Дата рождения", placeholder="ГГГГ-ММ-ДД")
+        self._dob.grid(row=4, column=0, sticky="ew", pady=(0, t.PADDING_SM))
+
+        self._notes = FormField(fields, "Примечания", field_type="textbox", height=80)
+        self._notes.grid(row=5, column=0, sticky="ew", pady=(0, t.PADDING_SM))
+
+        buttons = ctk.CTkFrame(form_panel, fg_color="transparent")
+        buttons.grid(row=2, column=0, sticky="ew", padx=t.PADDING, pady=t.PADDING)
+        buttons.grid_columnconfigure((0, 1, 2), weight=1)
+
+        ctk.CTkButton(
+            buttons,
+            text="Сохранить",
+            command=self._save,
+            font=t.FONT_BODY,
+            height=38,
+            corner_radius=t.CORNER_RADIUS,
+            **t.button_colors(primary=True),
+        ).grid(row=0, column=0, padx=(0, 4), sticky="ew")
+
+        ctk.CTkButton(
+            buttons,
+            text="Новый",
+            command=self._clear_form,
+            font=t.FONT_BODY,
+            height=38,
+            corner_radius=t.CORNER_RADIUS,
+            **t.button_colors(),
+        ).grid(row=0, column=1, padx=4, sticky="ew")
+
+        ctk.CTkButton(
+            buttons,
+            text="Удалить",
+            command=self._delete,
+            font=t.FONT_BODY,
+            height=38,
+            corner_radius=t.CORNER_RADIUS,
+            fg_color=t.SURFACE,
+            hover_color=t.HOVER,
+            text_color=t.TEXT_SECONDARY,
+            border_color=t.BORDER,
+            border_width=1,
+        ).grid(row=0, column=2, padx=(4, 0), sticky="ew")
+
+    def refresh(self) -> None:
+        try:
+            self._clients = self._container.client_service.get_all_clients()
+            if not self._clients:
+                self._table.set_empty_state(
+                    "Клиентов пока нет",
+                    "Заполните форму справа и нажмите «Сохранить», чтобы добавить первого клиента.",
+                )
+                return
+
+            rows = [
+                [
+                    str(c.client_id or ""),
+                    c.last_name,
+                    c.first_name,
+                    c.email,
+                    c.phone,
+                    "Активен" if c.is_active else "Неактивен",
+                ]
+                for c in self._clients
+            ]
+            self._table.set_rows(rows)
+        except Exception as exc:
+            show_error("Ошибка загрузки", f"Не удалось загрузить список клиентов.\n\n{exc}")
+
+    def _on_row_select(self, index: int) -> None:
+        client = self._clients[index]
+        self._editing_id = client.client_id
+        self._first_name.set(client.first_name)
+        self._last_name.set(client.last_name)
+        self._email.set(client.email)
+        self._phone.set(client.phone)
+        self._dob.set(client.date_of_birth.isoformat())
+        self._notes.set(client.notes or "")
+
+    def _clear_form(self) -> None:
+        self._editing_id = None
+        for field in (self._first_name, self._last_name, self._email, self._phone, self._dob, self._notes):
+            field.set("")
+        if self._table._selected_row is not None:
+            self._table._selected_row.configure(fg_color="transparent")
+            self._table._selected_row = None
+            self._table._selected_index = None
+
+    def _parse_date(self, value: str, field_name: str) -> date:
+        try:
+            return date.fromisoformat(value)
+        except ValueError as exc:
+            raise ValueError(f"{field_name}: используйте формат ГГГГ-ММ-ДД") from exc
+
+    def _build_client(self) -> Client:
+        first = self._first_name.get()
+        last = self._last_name.get()
+        email = self._email.get()
+        phone = self._phone.get()
+        if not all([first, last, email, phone]):
+            raise ValueError("Заполните обязательные поля: имя, фамилия, email, телефон.")
+
+        existing = None
+        if self._editing_id is not None:
+            existing = self._container.client_service.get_client(self._editing_id)
+
+        return Client(
+            client_id=self._editing_id,
+            first_name=first,
+            last_name=last,
+            email=email,
+            phone=phone,
+            date_of_birth=self._parse_date(self._dob.get() or "2000-01-01", "Дата рождения"),
+            registration_date=existing.registration_date if existing else date.today(),
+            is_active=existing.is_active if existing else True,
+            notes=self._notes.get() or None,
+        )
+
+    def _save(self) -> None:
+        try:
+            client = self._build_client()
+            if self._editing_id is None:
+                self._container.client_service.register_client(client)
+                show_info("Успех", "Клиент успешно зарегистрирован.")
+            else:
+                self._container.client_service.update_client(client)
+                show_info("Успех", "Данные клиента обновлены.")
+            self._clear_form()
+            self.refresh()
+        except Exception as exc:
+            show_error("Ошибка сохранения", str(exc))
+
+    def _delete(self) -> None:
+        if self._editing_id is None:
+            show_error("Удаление", "Выберите клиента из списка.")
+            return
+        if not ask_confirm("Удаление", "Удалить выбранного клиента?"):
+            return
+        try:
+            self._container.client_service.delete_client(self._editing_id)
+            show_info("Успех", "Клиент удалён.")
+            self._clear_form()
+            self.refresh()
+        except Exception as exc:
+            show_error("Ошибка удаления", str(exc))
+
+# --- subscriptions_view.py — форма работы с абонементами ---
+
+"""Subscription sales and management screen."""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from typing import Any
+
+import customtkinter as ctk
+
+from src.bootstrap import ApplicationContainer
+from src.domain.entities.subscription import Subscription
+from src.domain.value_objects.subscription_status import SubscriptionStatus
+from src.presentation import theme as t
+from src.presentation.widgets import (
+    FormField,
+    PageHeader,
+    TableFrame,
+    ask_confirm,
+    fetch_rows,
+    show_error,
+    show_info,
+)
+
+_STATUS_LABELS = {
+    SubscriptionStatus.ACTIVE: "Активный",
+    SubscriptionStatus.EXPIRED: "Истёкший",
+    SubscriptionStatus.CANCELLED: "Отменён",
+    SubscriptionStatus.SUSPENDED: "Приостановлен",
+}
+
+
+class SubscriptionsView(ctk.CTkFrame):
+    """Sell subscriptions and view the subscription list."""
+
+    def __init__(self, master: Any, container: ApplicationContainer) -> None:
+        super().__init__(master, fg_color=t.BG_MAIN)
+        self._container = container
+        self._subscriptions: list[Subscription] = []
+        self._clients_map: dict[str, int] = {}
+        self._types_map: dict[str, dict[str, Any]] = {}
+
+        self.grid_columnconfigure(0, weight=3)
+        self.grid_columnconfigure(1, weight=2)
+        self.grid_rowconfigure(1, weight=1)
+
+        PageHeader(
+            self,
+            title="Абонементы",
+            subtitle="Продажа и управление абонементами клиентов",
+            action_text="Обновить",
+            on_action=self.refresh,
+        ).grid(row=0, column=0, columnspan=2, sticky="ew", padx=t.PADDING, pady=(t.PADDING, t.PADDING_SM))
+
+        self._table = TableFrame(
+            self,
+            columns=["ID", "Клиент", "Тип", "Начало", "Окончание", "Статус"],
+            column_weights=[1, 3, 2, 2, 2, 2],
+            on_select=self._on_row_select,
+        )
+        self._table.grid(row=1, column=0, sticky="nsew", padx=(t.PADDING, t.PADDING_SM), pady=t.PADDING)
+
+        form_panel = ctk.CTkFrame(
+            self,
+            fg_color=t.SURFACE,
+            corner_radius=t.CORNER_RADIUS,
+            border_color=t.BORDER,
+            border_width=1,
+        )
+        form_panel.grid(row=1, column=1, sticky="nsew", padx=(t.PADDING_SM, t.PADDING), pady=t.PADDING)
+        form_panel.grid_columnconfigure(0, weight=1)
+
+        ctk.CTkLabel(
+            form_panel,
+            text="Продать абонемент",
+            font=t.FONT_H3,
+            text_color=t.TEXT_PRIMARY,
+            anchor="w",
+        ).grid(row=0, column=0, sticky="ew", padx=t.PADDING, pady=(t.PADDING, t.PADDING_SM))
+
+        fields = ctk.CTkFrame(form_panel, fg_color="transparent")
+        fields.grid(row=1, column=0, sticky="ew", padx=t.PADDING)
+        fields.grid_columnconfigure(0, weight=1)
+
+        self._client_field = FormField(fields, "Клиент", field_type="combobox", values=[])
+        self._client_field.grid(row=0, column=0, sticky="ew", pady=(0, t.PADDING_SM))
+
+        self._type_field = FormField(fields, "Тип абонемента", field_type="combobox", values=[])
+        self._type_field.grid(row=1, column=0, sticky="ew", pady=(0, t.PADDING_SM))
+
+        self._start_date = FormField(fields, "Дата начала", placeholder="ГГГГ-ММ-ДД")
+        self._start_date.set(date.today().isoformat())
+        self._start_date.grid(row=2, column=0, sticky="ew", pady=(0, t.PADDING_SM))
+
+        buttons = ctk.CTkFrame(form_panel, fg_color="transparent")
+        buttons.grid(row=2, column=0, sticky="ew", padx=t.PADDING, pady=t.PADDING)
+        buttons.grid_columnconfigure((0, 1), weight=1)
+
+        ctk.CTkButton(
+            buttons,
+            text="Продать",
+            command=self._sell,
+            font=t.FONT_BODY,
+            height=38,
+            corner_radius=t.CORNER_RADIUS,
+            **t.button_colors(primary=True),
+        ).grid(row=0, column=0, padx=(0, 4), sticky="ew")
+
+        ctk.CTkButton(
+            buttons,
+            text="Отменить",
+            command=self._cancel_selected,
+            font=t.FONT_BODY,
+            height=38,
+            corner_radius=t.CORNER_RADIUS,
+            **t.button_colors(),
+        ).grid(row=0, column=1, padx=(4, 0), sticky="ew")
+
+        self._selected_id: int | None = None
+
+    def _load_lookups(self) -> None:
+        clients = self._container.client_service.get_all_clients()
+        self._clients_map = {
+            f"{c.last_name} {c.first_name} (ID {c.client_id})": c.client_id
+            for c in clients
+            if c.client_id is not None
+        }
+        client_labels = list(self._clients_map.keys())
+        self._client_field.configure_values(client_labels if client_labels else ["— нет клиентов —"])
+
+        rows = fetch_rows(
+            self._container.subscription_repository,
+            "SELECT MembershipTypeId, TypeName, DurationDays, Price "
+            "FROM MembershipTypes WHERE IsActive = 1 ORDER BY MembershipTypeId",
+        )
+        self._types_map = {
+            f"{row['TypeName']} — {row['Price']:,.0f} ₽".replace(",", " "): row
+            for row in rows
+        }
+        type_labels = list(self._types_map.keys())
+        self._type_field.configure_values(type_labels if type_labels else ["— нет типов —"])
+
+    def _client_name(self, client_id: int) -> str:
+        client = self._container.client_service.get_client(client_id)
+        if client is None:
+            return str(client_id)
+        return f"{client.last_name} {client.first_name}"
+
+    def _type_name(self, type_id: int) -> str:
+        rows = fetch_rows(
+            self._container.subscription_repository,
+            "SELECT TypeName FROM MembershipTypes WHERE MembershipTypeId = ?",
+            (type_id,),
+        )
+        return rows[0]["TypeName"] if rows else str(type_id)
+
+    def refresh(self) -> None:
+        try:
+            self._load_lookups()
+            self._subscriptions = self._container.subscription_service.get_all_subscriptions()
+            if not self._subscriptions:
+                self._table.set_empty_state(
+                    "Абонементов пока нет",
+                    "Выберите клиента и тип абонемента справа, чтобы оформить первую продажу.",
+                )
+                return
+
+            rows = [
+                [
+                    str(s.subscription_id or ""),
+                    self._client_name(s.client_id),
+                    self._type_name(s.membership_type_id),
+                    s.start_date.isoformat(),
+                    s.end_date.isoformat(),
+                    _STATUS_LABELS.get(s.status, s.status.value),
+                ]
+                for s in self._subscriptions
+            ]
+            self._table.set_rows(rows)
+        except Exception as exc:
+            show_error("Ошибка загрузки", f"Не удалось загрузить абонементы.\n\n{exc}")
+
+    def _on_row_select(self, index: int) -> None:
+        sub = self._subscriptions[index]
+        self._selected_id = sub.subscription_id
+
+    def _sell(self) -> None:
+        client_label = self._client_field.get()
+        type_label = self._type_field.get()
+        if client_label not in self._clients_map:
+            show_error("Ошибка", "Выберите клиента из списка.")
+            return
+        if type_label not in self._types_map:
+            show_error("Ошибка", "Выберите тип абонемента.")
+            return
+
+        try:
+            start = date.fromisoformat(self._start_date.get())
+        except ValueError:
+            show_error("Ошибка", "Дата начала: используйте формат ГГГГ-ММ-ДД.")
+            return
+
+        type_data = self._types_map[type_label]
+        end = start + timedelta(days=int(type_data["DurationDays"]))
+        user = self._container.auth_service.current_user
+
+        subscription = Subscription(
+            client_id=self._clients_map[client_label],
+            membership_type_id=int(type_data["MembershipTypeId"]),
+            start_date=start,
+            end_date=end,
+            status=SubscriptionStatus.ACTIVE,
+            sold_by_user_id=user.user_id if user else None,
+        )
+
+        try:
+            self._container.subscription_service.create_subscription(subscription)
+            show_info("Успех", "Абонемент успешно оформлен.")
+            self.refresh()
+        except Exception as exc:
+            show_error("Ошибка продажи", str(exc))
+
+    def _cancel_selected(self) -> None:
+        if self._selected_id is None:
+            show_error("Отмена", "Выберите абонемент из списка.")
+            return
+        if not ask_confirm("Отмена абонемента", "Отменить выбранный абонемент?"):
+            return
+        try:
+            self._container.subscription_service.cancel_subscription(self._selected_id)
+            show_info("Успех", "Абонемент отменён.")
+            self._selected_id = None
+            self.refresh()
+        except Exception as exc:
+            show_error("Ошибка", str(exc))
+
+# --- workouts_view.py — форма расписания тренировок (услуги) ---
+
+"""Workout scheduling and participant registration screen."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Any
+
+import customtkinter as ctk
+
+from src.bootstrap import ApplicationContainer
+from src.domain.entities.workout import Workout
+from src.domain.value_objects.workout_status import WorkoutStatus
+from src.presentation import theme as t
+from src.presentation.widgets import (
+    FormField,
+    PageHeader,
+    TableFrame,
+    execute_non_query,
+    fetch_rows,
+    show_error,
+    show_info,
+)
+
+_STATUS_LABELS = {
+    WorkoutStatus.SCHEDULED: "Запланирована",
+    WorkoutStatus.IN_PROGRESS: "Идёт",
+    WorkoutStatus.COMPLETED: "Завершена",
+    WorkoutStatus.CANCELLED: "Отменена",
+}
+
+
+class WorkoutsView(ctk.CTkFrame):
+    """Schedule workouts, view schedule, and register participants."""
+
+    def __init__(self, master: Any, container: ApplicationContainer) -> None:
+        super().__init__(master, fg_color=t.BG_MAIN)
+        self._container = container
+        self._workouts: list[Workout] = []
+        self._types_map: dict[str, int] = {}
+        self._trainers_map: dict[str, int] = {}
+        self._halls_map: dict[str, int] = {}
+        self._clients_map: dict[str, int] = {}
+        self._selected_workout_id: int | None = None
+
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(2, weight=2)
+        self.grid_rowconfigure(4, weight=1)
+
+        PageHeader(
+            self,
+            title="Тренировки",
+            subtitle="Расписание групповых занятий и регистрация участников",
+            action_text="Обновить",
+            on_action=self.refresh,
+        ).grid(row=0, column=0, sticky="ew", padx=t.PADDING, pady=(t.PADDING, t.PADDING_SM))
+
+        top = ctk.CTkFrame(self, fg_color="transparent")
+        top.grid(row=1, column=0, sticky="ew", padx=t.PADDING, pady=t.PADDING_SM)
+        top.grid_columnconfigure(0, weight=1)
+        top.grid_columnconfigure(1, weight=1)
+
+        schedule_panel = self._build_schedule_panel(top)
+        schedule_panel.grid(row=0, column=0, sticky="nsew", padx=(0, t.PADDING_SM))
+
+        participant_panel = self._build_participant_panel(top)
+        participant_panel.grid(row=0, column=1, sticky="nsew", padx=(t.PADDING_SM, 0))
+
+        self._table = TableFrame(
+            self,
+            columns=["ID", "Тип", "Тренер", "Зал", "Начало", "Окончание", "Статус"],
+            column_weights=[1, 2, 2, 2, 3, 3, 2],
+            on_select=self._on_workout_select,
+        )
+        self._table.grid(row=2, column=0, sticky="nsew", padx=t.PADDING, pady=(0, t.PADDING_SM))
+
+        ctk.CTkLabel(
+            self,
+            text="Участники выбранной тренировки",
+            font=t.FONT_H3,
+            text_color=t.TEXT_PRIMARY,
+            anchor="w",
+        ).grid(row=3, column=0, sticky="w", padx=t.PADDING, pady=(0, t.PADDING_SM))
+
+        self._participants_table = TableFrame(
+            self,
+            columns=["Клиент", "Зарегистрирован", "Посещение"],
+            column_weights=[3, 2, 1],
+        )
+        self._participants_table.grid(row=4, column=0, sticky="nsew", padx=t.PADDING, pady=(0, t.PADDING))
+
+    def _build_schedule_panel(self, parent: ctk.CTkFrame) -> ctk.CTkFrame:
+        panel = ctk.CTkFrame(
+            parent,
+            fg_color=t.SURFACE,
+            corner_radius=t.CORNER_RADIUS,
+            border_color=t.BORDER,
+            border_width=1,
+        )
+        panel.grid_columnconfigure(0, weight=1)
+
+        ctk.CTkLabel(
+            panel,
+            text="Новая тренировка",
+            font=t.FONT_H3,
+            text_color=t.TEXT_PRIMARY,
+            anchor="w",
+        ).grid(row=0, column=0, sticky="ew", padx=t.PADDING, pady=(t.PADDING, t.PADDING_SM))
+
+        fields = ctk.CTkFrame(panel, fg_color="transparent")
+        fields.grid(row=1, column=0, sticky="ew", padx=t.PADDING)
+        fields.grid_columnconfigure(0, weight=1)
+
+        self._type_field = FormField(fields, "Тип", field_type="combobox", values=[])
+        self._type_field.grid(row=0, column=0, sticky="ew", pady=(0, t.PADDING_SM))
+
+        self._trainer_field = FormField(fields, "Тренер", field_type="combobox", values=[])
+        self._trainer_field.grid(row=1, column=0, sticky="ew", pady=(0, t.PADDING_SM))
+
+        self._hall_field = FormField(fields, "Зал", field_type="combobox", values=[])
+        self._hall_field.grid(row=2, column=0, sticky="ew", pady=(0, t.PADDING_SM))
+
+        now = datetime.now().replace(minute=0, second=0, microsecond=0) + timedelta(days=1)
+        self._start_field = FormField(
+            fields,
+            "Начало",
+            placeholder="ГГГГ-ММ-ДД ЧЧ:ММ",
+        )
+        self._start_field.set(now.strftime("%Y-%m-%d %H:%M"))
+        self._start_field.grid(row=3, column=0, sticky="ew", pady=(0, t.PADDING_SM))
+
+        self._end_field = FormField(
+            fields,
+            "Окончание",
+            placeholder="ГГГГ-ММ-ДД ЧЧ:ММ",
+        )
+        self._end_field.set((now + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M"))
+        self._end_field.grid(row=4, column=0, sticky="ew", pady=(0, t.PADDING_SM))
+
+        ctk.CTkButton(
+            panel,
+            text="Запланировать",
+            command=self._schedule_workout,
+            font=t.FONT_BODY,
+            height=38,
+            corner_radius=t.CORNER_RADIUS,
+            **t.button_colors(primary=True),
+        ).grid(row=2, column=0, sticky="ew", padx=t.PADDING, pady=t.PADDING)
+
+        return panel
+
+    def _build_participant_panel(self, parent: ctk.CTkFrame) -> ctk.CTkFrame:
+        panel = ctk.CTkFrame(
+            parent,
+            fg_color=t.SURFACE,
+            corner_radius=t.CORNER_RADIUS,
+            border_color=t.BORDER,
+            border_width=1,
+        )
+        panel.grid_columnconfigure(0, weight=1)
+
+        ctk.CTkLabel(
+            panel,
+            text="Регистрация участника",
+            font=t.FONT_H3,
+            text_color=t.TEXT_PRIMARY,
+            anchor="w",
+        ).grid(row=0, column=0, sticky="ew", padx=t.PADDING, pady=(t.PADDING, t.PADDING_SM))
+
+        fields = ctk.CTkFrame(panel, fg_color="transparent")
+        fields.grid(row=1, column=0, sticky="ew", padx=t.PADDING)
+        fields.grid_columnconfigure(0, weight=1)
+
+        self._participant_client = FormField(fields, "Клиент", field_type="combobox", values=[])
+        self._participant_client.grid(row=0, column=0, sticky="ew", pady=(0, t.PADDING_SM))
+
+        ctk.CTkLabel(
+            panel,
+            text="Сначала выберите тренировку в таблице ниже",
+            font=t.FONT_CAPTION,
+            text_color=t.TEXT_SECONDARY,
+            wraplength=280,
+        ).grid(row=2, column=0, sticky="ew", padx=t.PADDING, pady=(0, t.PADDING_SM))
+
+        ctk.CTkButton(
+            panel,
+            text="Зарегистрировать",
+            command=self._register_participant,
+            font=t.FONT_BODY,
+            height=38,
+            corner_radius=t.CORNER_RADIUS,
+            **t.button_colors(primary=True),
+        ).grid(row=3, column=0, sticky="ew", padx=t.PADDING, pady=t.PADDING)
+
+        return panel
+
+    def _load_lookups(self) -> None:
+        type_rows = fetch_rows(
+            self._container.workout_repository,
+            "SELECT WorkoutTypeId, TypeName FROM WorkoutTypes WHERE IsActive = 1 ORDER BY TypeName",
+        )
+        self._types_map = {row["TypeName"]: row["WorkoutTypeId"] for row in type_rows}
+        self._type_field.configure_values(list(self._types_map.keys()) or ["— нет типов —"])
+
+        trainers = self._container.trainer_repository.get_all()
+        self._trainers_map = {
+            f"{tr.last_name} {tr.first_name}": tr.trainer_id
+            for tr in trainers
+            if tr.trainer_id is not None
+        }
+        self._trainer_field.configure_values(list(self._trainers_map.keys()) or ["— нет тренеров —"])
+
+        halls = self._container.hall_repository.get_all()
+        self._halls_map = {h.hall_name: h.hall_id for h in halls if h.hall_id is not None}
+        self._hall_field.configure_values(list(self._halls_map.keys()) or ["— нет залов —"])
+
+        clients = self._container.client_service.get_all_clients()
+        self._clients_map = {
+            f"{c.last_name} {c.first_name}": c.client_id
+            for c in clients
+            if c.client_id is not None
+        }
+        self._participant_client.configure_values(
+            list(self._clients_map.keys()) or ["— нет клиентов —"]
+        )
+
+    def _trainer_name(self, trainer_id: int) -> str:
+        trainer = self._container.trainer_repository.get_by_id(trainer_id)
+        return f"{trainer.last_name} {trainer.first_name}" if trainer else str(trainer_id)
+
+    def _hall_name(self, hall_id: int) -> str:
+        hall = self._container.hall_repository.get_by_id(hall_id)
+        return hall.hall_name if hall else str(hall_id)
+
+    def _type_name(self, type_id: int) -> str:
+        rows = fetch_rows(
+            self._container.workout_repository,
+            "SELECT TypeName FROM WorkoutTypes WHERE WorkoutTypeId = ?",
+            (type_id,),
+        )
+        return rows[0]["TypeName"] if rows else str(type_id)
+
+    def refresh(self) -> None:
+        try:
+            self._load_lookups()
+            self._workouts = self._container.workout_service.get_all_workouts()
+            if not self._workouts:
+                self._table.set_empty_state(
+                    "Расписание пусто",
+                    "Заполните форму выше и нажмите «Запланировать», чтобы добавить тренировку.",
+                )
+            else:
+                rows = [
+                    [
+                        str(w.workout_id or ""),
+                        self._type_name(w.workout_type_id),
+                        self._trainer_name(w.trainer_id),
+                        self._hall_name(w.hall_id),
+                        w.scheduled_start.strftime("%d.%m.%Y %H:%M"),
+                        w.scheduled_end.strftime("%d.%m.%Y %H:%M"),
+                        _STATUS_LABELS.get(w.status, w.status.value),
+                    ]
+                    for w in self._workouts
+                ]
+                self._table.set_rows(rows)
+
+            if self._selected_workout_id:
+                self._load_participants(self._selected_workout_id)
+            else:
+                self._participants_table.set_empty_state(
+                    "Участники не выбраны",
+                    "Выберите тренировку в таблице, чтобы увидеть и добавить участников.",
+                )
+        except Exception as exc:
+            show_error("Ошибка загрузки", f"Не удалось загрузить расписание.\n\n{exc}")
+
+    def _parse_datetime(self, value: str, field_name: str) -> datetime:
+        for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S"):
+            try:
+                return datetime.strptime(value, fmt)
+            except ValueError:
+                continue
+        raise ValueError(f"{field_name}: используйте формат ГГГГ-ММ-ДД ЧЧ:ММ")
+
+    def _schedule_workout(self) -> None:
+        type_name = self._type_field.get()
+        trainer_name = self._trainer_field.get()
+        hall_name = self._hall_field.get()
+
+        if type_name not in self._types_map:
+            show_error("Ошибка", "Выберите тип тренировки.")
+            return
+        if trainer_name not in self._trainers_map:
+            show_error("Ошибка", "Выберите тренера.")
+            return
+        if hall_name not in self._halls_map:
+            show_error("Ошибка", "Выберите зал.")
+            return
+
+        try:
+            start = self._parse_datetime(self._start_field.get(), "Начало")
+            end = self._parse_datetime(self._end_field.get(), "Окончание")
+        except ValueError as exc:
+            show_error("Ошибка", str(exc))
+            return
+
+        workout = Workout(
+            workout_type_id=self._types_map[type_name],
+            trainer_id=self._trainers_map[trainer_name],
+            hall_id=self._halls_map[hall_name],
+            scheduled_start=start,
+            scheduled_end=end,
+            status=WorkoutStatus.SCHEDULED,
+        )
+
+        try:
+            self._container.workout_service.create_workout(workout)
+            show_info("Успех", "Тренировка запланирована.")
+            self.refresh()
+        except Exception as exc:
+            show_error("Ошибка", str(exc))
+
+    def _on_workout_select(self, index: int) -> None:
+        workout = self._workouts[index]
+        self._selected_workout_id = workout.workout_id
+        if self._selected_workout_id:
+            self._load_participants(self._selected_workout_id)
+
+    def _load_participants(self, workout_id: int) -> None:
+        try:
+            rows = fetch_rows(
+                self._container.workout_repository,
+                "SELECT c.FirstName, c.LastName, wp.RegisteredAt, wp.Attended "
+                "FROM WorkoutParticipants wp "
+                "JOIN Clients c ON c.ClientId = wp.ClientId "
+                "WHERE wp.WorkoutId = ? "
+                "ORDER BY wp.RegisteredAt",
+                (workout_id,),
+            )
+            if not rows:
+                self._participants_table.set_empty_state(
+                    "Нет участников",
+                    "Зарегистрируйте клиента с помощью формы справа.",
+                )
+                return
+
+            table_rows = [
+                [
+                    f"{row['LastName']} {row['FirstName']}",
+                    row["RegisteredAt"].strftime("%d.%m.%Y %H:%M")
+                    if hasattr(row["RegisteredAt"], "strftime")
+                    else str(row["RegisteredAt"]),
+                    "Да" if row["Attended"] else "Нет",
+                ]
+                for row in rows
+            ]
+            self._participants_table.set_rows(table_rows)
+        except Exception as exc:
+            show_error("Ошибка", f"Не удалось загрузить участников.\n\n{exc}")
+
+    def _register_participant(self) -> None:
+        if self._selected_workout_id is None:
+            show_error("Регистрация", "Сначала выберите тренировку в расписании.")
+            return
+
+        client_label = self._participant_client.get()
+        if client_label not in self._clients_map:
+            show_error("Регистрация", "Выберите клиента из списка.")
+            return
+
+        client_id = self._clients_map[client_label]
+        try:
+            execute_non_query(
+                self._container.workout_repository,
+                "INSERT INTO WorkoutParticipants (WorkoutId, ClientId) VALUES (?, ?)",
+                (self._selected_workout_id, client_id),
+            )
+            show_info("Успех", f"Клиент {client_label} зарегистрирован на тренировку.")
+            self._load_participants(self._selected_workout_id)
+        except Exception as exc:
+            show_error("Ошибка регистрации", str(exc))
+
